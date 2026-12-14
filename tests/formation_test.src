@@ -1,0 +1,38 @@
+func main() {
+	bad := 0
+	f := 0
+	while f < 3 {
+		s := 0
+		while s < 500 {
+			a := formation(f, s)
+			b := formation(f, s)
+			if a.n != b.n || a.n < 1 { bad = bad + 1 }
+			i := 0
+			while i < a.n {
+				o := i * 32
+				k := 0
+				while k < 3 {
+					p := peek_f32(a.data, o + k * 4)
+					r := peek_f32(a.data, o + 16 + k * 4)
+					if p != peek_f32(b.data, o + k * 4) || r <= 0.0 { bad = bad + 1 }
+					lo := -4.0
+					hi := 4.0
+					if k == 1 {
+						lo = -0.3
+						hi = 4.0
+					}
+					// the lobe centre stays in the box and the lobe does not poke far out of it
+					if p - r < lo - 0.3 || p + r > hi + 0.3 { bad = bad + 1 }
+					k = k + 1
+				}
+				i = i + 1
+			}
+			free(a.data)
+			free(b.data)
+			s = s + 1
+		}
+		f = f + 1
+	}
+	println("formations: 1500 checked, " + str(bad) + " problems")
+	if bad != 0 { exit(1) }
+}

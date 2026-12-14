@@ -1,0 +1,5 @@
+vendor/
+build/
+machin-clouds
+*.png
+!docs/*.png

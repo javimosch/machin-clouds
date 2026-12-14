@@ -1,0 +1,249 @@
+extern "raylib" { header "raylib.h" link "raylib" link "GL" link "m" link "pthread" link "dl" link "rt" link "X11" cstruct Image {} cstruct Color { r u8 g u8 b u8 a u8 } fn SetConfigFlags(i32) fn SetTraceLogLevel(i32) fn InitWindow(i32, i32, string) fn DrawText(string, i32, i32, i32, Color) fn IsWindowReady() bool fn CloseWindow() fn SetTargetFPS(i32) fn WindowShouldClose() bool fn BeginDrawing() fn EndDrawing() fn GetRenderWidth() i32 fn GetRenderHeight() i32 fn GetFrameTime() f32 fn GetFPS() i32 fn IsKeyPressed(i32) bool fn IsMouseButtonDown(i32) bool fn GetMouseX() i32 fn GetMouseY() i32 fn GetMouseWheelMove() f32 fn LoadImageFromScreen() Image fn ExportImage(Image, string) bool fn UnloadImage(Image) }
+
+extern "clouds" { header "clouds_gl.h" fn cc_init(string, string, string, string, ptr, i32) fn cc_bake_density(ptr, i32) fn cc_bake_light(f64, f64, f64) fn cc_vec(string, f64, f64, f64) fn cc_draw(i32, i32, f64, i32) fn cc_error() i32 fn cc_renderer() string }
+
+type Opts struct { shot string  width int  height int  family int  light int  seed int  yaw float  pitch float  dist float  time float  shaders string }
+
+func die(msg) {
+	println(msg)
+	exit(1)
+}
+
+func shader(dir, name) (s) {
+	s = read_file(dir + "/" + name)
+	if s == "" { die("missing shader " + dir + "/" + name + " (run from the repo root or set CLOUDS_SHADERS)") }
+}
+
+func family_name(f) (s) {
+	s = "cumulus"
+	if f == 1 { s = "tower" }
+	if f == 2 { s = "stratocumulus" }
+}
+
+func light_name(i) (s) {
+	s = "noon"
+	if i == 1 { s = "gold" }
+	if i == 2 { s = "dusk" }
+	if i == 3 { s = "moon" }
+}
+
+// sun direction, sun colour, zenith and horizon for a lighting rig
+func set_light(i) {
+	az := 2.2
+	el := 0.95
+	sr := 1.55
+	sg := 1.48
+	sb := 1.36
+	zr := 0.10
+	zg := 0.24
+	zb := 0.55
+	hr := 0.50
+	hg := 0.66
+	hb := 0.85
+	if i == 1 {
+		az = 2.55
+		el = 0.28
+		sr = 2.0
+		sg = 1.12
+		sb = 0.55
+		zr = 0.09
+		zg = 0.16
+		zb = 0.36
+		hr = 0.85
+		hg = 0.48
+		hb = 0.30
+	}
+	if i == 2 {
+		az = 3.05
+		el = 0.09
+		sr = 1.6
+		sg = 0.52
+		sb = 0.30
+		zr = 0.04
+		zg = 0.05
+		zb = 0.17
+		hr = 0.55
+		hg = 0.19
+		hb = 0.19
+	}
+	if i == 3 {
+		az = 2.9
+		el = 0.45
+		sr = 0.22
+		sg = 0.28
+		sb = 0.42
+		zr = 0.004
+		zg = 0.008
+		zb = 0.022
+		hr = 0.020
+		hg = 0.032
+		hb = 0.066
+	}
+	x := cos(el) * sin(az)
+	y := sin(el)
+	z := cos(el) * cos(az)
+	cc_vec("uSun", x, y, z)
+	cc_vec("uSunColor", sr, sg, sb)
+	cc_vec("uZenith", zr, zg, zb)
+	cc_vec("uHorizon", hr, hg, hb)
+	cc_bake_light(x, y, z)
+}
+
+func set_form(family, seed) {
+	l := formation(family, seed)
+	cc_bake_density(l.data, l.n)
+	free(l.data)
+}
+
+// orbit camera around the middle of the cloud
+func set_camera(yaw, pitch, dist) {
+	ty := 1.5
+	ex := dist * cos(pitch) * sin(yaw)
+	ey := ty + dist * sin(pitch)
+	ez := dist * cos(pitch) * cos(yaw)
+	fx := -cos(pitch) * sin(yaw)
+	fy := -sin(pitch)
+	fz := -cos(pitch) * cos(yaw)
+	cc_vec("uEye", ex, ey, ez)
+	cc_vec("uForward", fx, fy, fz)
+	cc_vec("uRight", cos(yaw), 0.0, -sin(yaw))
+	cc_vec("uUp", -sin(pitch) * sin(yaw), cos(pitch), -sin(pitch) * cos(yaw))
+}
+
+func clampf(x, lo, hi) (r) {
+	r = x
+	if r < lo { r = lo }
+	if r > hi { r = hi }
+}
+
+func usage() {
+	println("machin-clouds [--type cumulus|tower|stratocumulus] [--light noon|gold|dusk|moon] [--seed N] [--yaw RAD] [--pitch RAD] [--dist KM] [--size WxH] [--shot FILE [--time S]]")
+	exit(0)
+}
+
+func pick(value, names, what) (i) {
+	i = 0
+	while i < len(names) {
+		if names[i] == value { return }
+		i = i + 1
+	}
+	die("unknown " + what + " " + value)
+}
+
+func parse_args() (o) {
+	o = Opts{"", 1280, 720, 0, 1, 18, 0.0, -0.04, 8.0, 0.0, env("CLOUDS_SHADERS")}
+	if o.shaders == "" { o.shaders = "src/shaders" }
+	a := args()
+	i := 1
+	while i < len(a) {
+		k := a[i]
+		if k == "--help" { usage() }
+		i = i + 1
+		if i >= len(a) { die("missing value for " + k) }
+		v := a[i]
+		if k == "--shot" {
+			o.shot = v
+		} else if k == "--type" {
+			o.family = pick(v, []string{"cumulus", "tower", "stratocumulus"}, "type")
+		} else if k == "--light" {
+			o.light = pick(v, []string{"noon", "gold", "dusk", "moon"}, "light")
+		} else if k == "--seed" {
+			o.seed = parse_int(v)
+		} else if k == "--yaw" {
+			o.yaw = parse_float(v)
+		} else if k == "--pitch" {
+			o.pitch = parse_float(v)
+		} else if k == "--dist" {
+			o.dist = parse_float(v)
+		} else if k == "--time" {
+			o.time = parse_float(v)
+		} else if k == "--size" {
+			wh := split(v, "x")
+			if len(wh) != 2 { die("--size wants WxH") }
+			o.width = parse_int(wh[0])
+			o.height = parse_int(wh[1])
+		} else {
+			die("unknown option " + k)
+		}
+		i = i + 1
+	}
+}
+
+func main() {
+	o := parse_args()
+	SetTraceLogLevel(4)
+	// 4 = resizable, 128 = hidden
+	flags := 4
+	if o.shot != "" { flags = 128 }
+	SetConfigFlags(flags)
+	InitWindow(o.width, o.height, "machin-clouds")
+	if !IsWindowReady() { die("no window (is DISPLAY set?)") }
+	println("GPU: " + cc_renderer())
+	t0 := now_ms()
+	noise := noise_volume(96)
+	cc_init(shader(o.shaders, "quad.vs"), shader(o.shaders, "density.fs"), shader(o.shaders, "light.fs"), shader(o.shaders, "sky.fs"), noise, 96)
+	free(noise)
+	t1 := now_ms()
+	set_form(o.family, o.seed)
+	set_light(o.light)
+	println("noise " + str(t1 - t0) + " ms, cloud " + str(now_ms() - t1) + " ms")
+	if o.shot != "" {
+		set_camera(o.yaw, o.pitch, o.dist)
+		BeginDrawing()
+		t2 := now_ms()
+		cc_draw(GetRenderWidth(), GetRenderHeight(), o.time, 0)
+		println("frame " + str(now_ms() - t2) + " ms")
+		img := LoadImageFromScreen()
+		ok := ExportImage(img, o.shot)
+		UnloadImage(img)
+		EndDrawing()
+		e := cc_error()
+		CloseWindow()
+		if e != 0 { die("GL error " + str(e)) }
+		if !ok { die("could not write " + o.shot) }
+		println("wrote " + o.shot)
+		return
+	}
+	SetTargetFPS(60)
+	t := 0.0
+	frame := 0
+	mx := GetMouseX()
+	my := GetMouseY()
+	while !WindowShouldClose() {
+		t = t + float(GetFrameTime())
+		nx := GetMouseX()
+		ny := GetMouseY()
+		if IsMouseButtonDown(0) {
+			o.yaw = o.yaw - float(nx - mx) * 0.006
+			o.pitch = clampf(o.pitch + float(ny - my) * 0.005, -0.45, 1.2)
+		}
+		mx = nx
+		my = ny
+		o.dist = clampf(o.dist * pow(0.92, float(GetMouseWheelMove())), 2.0, 25.0)
+		// left/right seed, T type, L light
+		form := false
+		if IsKeyPressed(262) {
+			o.seed = o.seed + 1
+			form = true
+		}
+		if IsKeyPressed(263) && o.seed > 0 {
+			o.seed = o.seed - 1
+			form = true
+		}
+		if IsKeyPressed(84) {
+			o.family = (o.family + 1) % 3
+			form = true
+		}
+		relight := IsKeyPressed(76)
+		if relight { o.light = (o.light + 1) % 4 }
+		if form { set_form(o.family, o.seed) }
+		if form || relight { set_light(o.light) }
+		set_camera(o.yaw, o.pitch, o.dist)
+		BeginDrawing()
+		cc_draw(GetRenderWidth(), GetRenderHeight(), t, frame % 64)
+		DrawText(family_name(o.family) + " " + str(o.seed) + ", " + light_name(o.light) + "   drag, wheel, arrows seed, T type, L light   " + str(GetFPS()) + " fps", 12, 12, 20, Color{235, 238, 245, 255})
+		EndDrawing()
+		frame = frame + 1
+	}
+	CloseWindow()
+}
