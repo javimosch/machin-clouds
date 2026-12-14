@@ -1,4 +1,10 @@
+<p align="center"><img src="docs/icon.svg" width="112" alt="machin-clouds icon: a cloud and a low sun"></p>
+
 # machin-clouds
+
+**[Website](https://javimosch.github.io/machin-clouds/)** · [awesome-machin](https://github.com/javimosch/awesome-machin)
+
+![cumulus rendered by machin-clouds](docs/img/hero.jpg)
 
 Real-time volumetric clouds as a native Linux binary, written in [machin](https://github.com/javimosch/machin) (MFL).
 
